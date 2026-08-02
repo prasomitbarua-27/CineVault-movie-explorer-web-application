@@ -1,0 +1,746 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>CineVault — Movie Explorer</title>
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<style>
+  html, body { margin: 0; padding: 0; background: #0E0B10; min-height: 100vh; }
+  #root { min-height: 100vh; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel" data-presets="react">
+const { useState, useEffect, useCallback, useRef } = React;
+
+/* ============================================================
+   CINEVAULT — a marquee-lit movie explorer built on the TMDB API
+   Token system:
+   - bg void:      #0E0B10
+   - bg panel:     #18131B
+   - bg panel-2:   #211A24
+   - gold marquee: #E8B34C
+   - crimson:      #B23A32
+   - cream:        #F1EAD9
+   - muted:        #9C8F94
+   Display face: 'Bebas Neue' (marquee letterforms)
+   Body face:    'Inter'
+   Mono/utility: 'Space Mono' (ticket-stub metadata)
+   Signature element: sprocket-hole film-strip dividers
+   ============================================================ */
+
+const API_KEY = "d8a0996f03d0ec6c8337dbea279b2d49";
+const API_BASE = "https://api.themoviedb.org/3";
+const IMG_POSTER = "https://image.tmdb.org/t/p/w342";
+const IMG_BACKDROP = "https://image.tmdb.org/t/p/w780";
+
+const COLORS = {
+  void: "#0E0B10",
+  panel: "#18131B",
+  panel2: "#211A24",
+  gold: "#E8B34C",
+  goldDim: "#8A6A2F",
+  crimson: "#B23A32",
+  cream: "#F1EAD9",
+  muted: "#9C8F94",
+};
+
+/* ---------- sprocket-hole film strip divider ---------- */
+function FilmStrip({ flip }) {
+  const holeStyle = {
+    backgroundImage: `radial-gradient(circle, ${COLORS.void} 42%, transparent 43%)`,
+    backgroundSize: "18px 18px",
+    backgroundRepeat: "repeat-x",
+    backgroundPosition: "center",
+    height: "18px",
+  };
+  return (
+    <div
+      style={{
+        background: `linear-gradient(${flip ? "0deg" : "180deg"}, ${COLORS.goldDim} 0%, ${COLORS.gold} 100%)`,
+      }}
+    >
+      <div style={holeStyle} />
+    </div>
+  );
+}
+
+/* ---------- star rating, ticket-stub style ---------- */
+function Rating({ value }) {
+  const pct = Math.round((value / 10) * 100);
+  const color = value >= 7 ? "#7FBF7F" : value >= 5 ? COLORS.gold : COLORS.crimson;
+  return (
+    <div
+      style={{
+        fontFamily: "'Space Mono', monospace",
+        fontSize: "12px",
+        color,
+        border: `1px solid ${color}`,
+        borderRadius: "999px",
+        padding: "2px 8px",
+        display: "inline-flex",
+        alignItems: "center",
+        gap: "4px",
+        background: "rgba(0,0,0,0.35)",
+      }}
+    >
+      ★ {value ? value.toFixed(1) : "—"}
+      <span style={{ opacity: 0.6 }}>/{pct}%</span>
+    </div>
+  );
+}
+
+/* ---------- movie poster card ---------- */
+function MovieCard({ movie, onOpen, inWatchlist, onToggleWatchlist }) {
+  const [hover, setHover] = useState(false);
+  const year = (movie.release_date || "").slice(0, 4);
+  return (
+    <div
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+      style={{
+        position: "relative",
+        borderRadius: "6px",
+        overflow: "hidden",
+        cursor: "pointer",
+        background: COLORS.panel2,
+        border: `1px solid ${hover ? COLORS.gold : "transparent"}`,
+        transition: "border-color 0.2s ease, transform 0.2s ease",
+        transform: hover ? "translateY(-4px)" : "translateY(0)",
+        boxShadow: hover ? "0 12px 24px rgba(0,0,0,0.5)" : "0 2px 6px rgba(0,0,0,0.3)",
+      }}
+      onClick={() => onOpen(movie)}
+    >
+      <div style={{ aspectRatio: "2 / 3", background: "#0a0a0d" }}>
+        {movie.poster_path ? (
+          <img
+            src={`${IMG_POSTER}${movie.poster_path}`}
+            alt={movie.title}
+            loading="lazy"
+            style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+          />
+        ) : (
+          <div
+            style={{
+              width: "100%",
+              height: "100%",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              color: COLORS.muted,
+              fontFamily: "'Bebas Neue', sans-serif",
+              fontSize: "20px",
+              textAlign: "center",
+              padding: "8px",
+            }}
+          >
+            NO POSTER
+          </div>
+        )}
+      </div>
+
+      {/* watchlist ribbon */}
+      <button
+        onClick={(e) => {
+          e.stopPropagation();
+          onToggleWatchlist(movie);
+        }}
+        title={inWatchlist ? "Remove from watchlist" : "Add to watchlist"}
+        style={{
+          position: "absolute",
+          top: "8px",
+          right: "8px",
+          width: "30px",
+          height: "38px",
+          border: "none",
+          cursor: "pointer",
+          clipPath: "polygon(0 0, 100% 0, 100% 100%, 50% 78%, 0 100%)",
+          background: inWatchlist ? COLORS.crimson : "rgba(14,11,16,0.75)",
+          color: inWatchlist ? COLORS.cream : COLORS.gold,
+          fontSize: "16px",
+          display: "flex",
+          alignItems: "flex-start",
+          justifyContent: "center",
+          paddingTop: "5px",
+        }}
+      >
+        {inWatchlist ? "✓" : "+"}
+      </button>
+
+      <div
+        style={{
+          position: "absolute",
+          left: 0,
+          right: 0,
+          bottom: 0,
+          padding: "10px 8px 8px",
+          background: "linear-gradient(0deg, rgba(0,0,0,0.92) 10%, rgba(0,0,0,0.55) 60%, transparent 100%)",
+          opacity: hover ? 1 : 0.92,
+        }}
+      >
+        <div
+          style={{
+            fontFamily: "'Bebas Neue', sans-serif",
+            fontSize: "16px",
+            letterSpacing: "0.3px",
+            color: COLORS.cream,
+            lineHeight: 1.1,
+            marginBottom: "4px",
+            display: "-webkit-box",
+            WebkitLineClamp: 2,
+            WebkitBoxOrient: "vertical",
+            overflow: "hidden",
+          }}
+        >
+          {movie.title}
+        </div>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+          <span style={{ fontFamily: "'Space Mono', monospace", fontSize: "11px", color: COLORS.muted }}>
+            {year || "----"}
+          </span>
+          <Rating value={movie.vote_average} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- skeleton loading card ---------- */
+function SkeletonCard() {
+  return (
+    <div
+      style={{
+        aspectRatio: "2 / 3",
+        borderRadius: "6px",
+        background: `linear-gradient(90deg, ${COLORS.panel} 0%, ${COLORS.panel2} 50%, ${COLORS.panel} 100%)`,
+        backgroundSize: "200% 100%",
+        animation: "shimmer 1.4s ease-in-out infinite",
+      }}
+    />
+  );
+}
+
+/* ---------- detail modal ---------- */
+function MovieModal({ movieId, onClose, inWatchlist, onToggleWatchlist }) {
+  const [detail, setDetail] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    fetch(`${API_BASE}/movie/${movieId}?api_key=${API_KEY}&append_to_response=credits`)
+      .then((r) => r.json())
+      .then((data) => {
+        if (!cancelled) {
+          setDetail(data);
+          setLoading(false);
+        }
+      })
+      .catch(() => !cancelled && setLoading(false));
+    return () => {
+      cancelled = true;
+    };
+  }, [movieId]);
+
+  useEffect(() => {
+    const onKey = (e) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  return (
+    <div
+      onClick={onClose}
+      style={{
+        position: "fixed",
+        inset: 0,
+        background: "rgba(6,5,7,0.85)",
+        backdropFilter: "blur(3px)",
+        zIndex: 50,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        padding: "20px",
+      }}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          background: COLORS.panel,
+          maxWidth: "760px",
+          width: "100%",
+          maxHeight: "88vh",
+          overflowY: "auto",
+          borderRadius: "8px",
+          border: `1px solid ${COLORS.goldDim}`,
+          position: "relative",
+        }}
+      >
+        <button
+          onClick={onClose}
+          style={{
+            position: "absolute",
+            top: "12px",
+            right: "12px",
+            width: "34px",
+            height: "34px",
+            borderRadius: "50%",
+            border: `1px solid ${COLORS.gold}`,
+            background: "rgba(14,11,16,0.7)",
+            color: COLORS.gold,
+            fontSize: "16px",
+            cursor: "pointer",
+            zIndex: 2,
+          }}
+        >
+          ✕
+        </button>
+
+        {loading || !detail ? (
+          <div style={{ padding: "60px 20px", textAlign: "center", color: COLORS.muted, fontFamily: "'Space Mono', monospace" }}>
+            loading reel...
+          </div>
+        ) : (
+          <>
+            <div
+              style={{
+                height: "220px",
+                backgroundImage: detail.backdrop_path
+                  ? `linear-gradient(0deg, ${COLORS.panel} 0%, rgba(24,19,27,0.35) 70%), url(${IMG_BACKDROP}${detail.backdrop_path})`
+                  : `linear-gradient(135deg, ${COLORS.panel2}, ${COLORS.panel})`,
+                backgroundSize: "cover",
+                backgroundPosition: "center",
+              }}
+            />
+            <div style={{ padding: "0 28px 28px", marginTop: "-56px", position: "relative" }}>
+              <h2
+                style={{
+                  fontFamily: "'Bebas Neue', sans-serif",
+                  fontSize: "38px",
+                  color: COLORS.cream,
+                  letterSpacing: "0.5px",
+                  marginBottom: "4px",
+                  textShadow: "0 2px 12px rgba(0,0,0,0.8)",
+                }}
+              >
+                {detail.title}
+              </h2>
+              <div style={{ display: "flex", gap: "12px", alignItems: "center", flexWrap: "wrap", marginBottom: "14px" }}>
+                <Rating value={detail.vote_average} />
+                <span style={{ fontFamily: "'Space Mono', monospace", fontSize: "12px", color: COLORS.muted }}>
+                  {(detail.release_date || "----").slice(0, 4)}
+                </span>
+                <span style={{ fontFamily: "'Space Mono', monospace", fontSize: "12px", color: COLORS.muted }}>
+                  {detail.runtime ? `${detail.runtime} min` : ""}
+                </span>
+                <button
+                  onClick={() => onToggleWatchlist(detail)}
+                  style={{
+                    marginLeft: "auto",
+                    fontFamily: "'Space Mono', monospace",
+                    fontSize: "12px",
+                    padding: "6px 12px",
+                    borderRadius: "4px",
+                    border: `1px solid ${COLORS.crimson}`,
+                    background: inWatchlist ? COLORS.crimson : "transparent",
+                    color: COLORS.cream,
+                    cursor: "pointer",
+                  }}
+                >
+                  {inWatchlist ? "− Remove from watchlist" : "+ Add to watchlist"}
+                </button>
+              </div>
+
+              {!!(detail.genres && detail.genres.length) && (
+                <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginBottom: "16px" }}>
+                  {detail.genres.map((g) => (
+                    <span
+                      key={g.id}
+                      style={{
+                        fontFamily: "'Space Mono', monospace",
+                        fontSize: "11px",
+                        color: COLORS.gold,
+                        border: `1px solid ${COLORS.goldDim}`,
+                        borderRadius: "999px",
+                        padding: "3px 10px",
+                      }}
+                    >
+                      {g.name}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              <p style={{ fontFamily: "'Inter', sans-serif", fontSize: "14.5px", lineHeight: 1.6, color: COLORS.cream, opacity: 0.9 }}>
+                {detail.overview || "No synopsis available for this title."}
+              </p>
+
+              {!!(detail.credits && detail.credits.cast && detail.credits.cast.length) && (
+                <div style={{ marginTop: "20px" }}>
+                  <div
+                    style={{
+                      fontFamily: "'Bebas Neue', sans-serif",
+                      fontSize: "16px",
+                      letterSpacing: "1px",
+                      color: COLORS.gold,
+                      marginBottom: "8px",
+                    }}
+                  >
+                    CAST
+                  </div>
+                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                    {detail.credits.cast.slice(0, 6).map((c) => (
+                      <span
+                        key={c.cast_id || c.credit_id}
+                        style={{
+                          fontFamily: "'Inter', sans-serif",
+                          fontSize: "12.5px",
+                          color: COLORS.cream,
+                          background: COLORS.panel2,
+                          borderRadius: "4px",
+                          padding: "5px 9px",
+                        }}
+                      >
+                        {c.name}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ---------- pagination, ticket-counter style ---------- */
+function Pagination({ page, totalPages, onChange }) {
+  const maxPage = Math.min(totalPages || 1, 500);
+  return (
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "18px", padding: "28px 0 8px" }}>
+      <button
+        disabled={page <= 1}
+        onClick={() => onChange(page - 1)}
+        style={navBtnStyle(page <= 1)}
+      >
+        ◂ PREV
+      </button>
+      <span style={{ fontFamily: "'Space Mono', monospace", fontSize: "13px", color: COLORS.muted }}>
+        PAGE <span style={{ color: COLORS.gold }}>{page}</span> / {maxPage || 1}
+      </span>
+      <button
+        disabled={page >= maxPage}
+        onClick={() => onChange(page + 1)}
+        style={navBtnStyle(page >= maxPage)}
+      >
+        NEXT ▸
+      </button>
+    </div>
+  );
+}
+function navBtnStyle(disabled) {
+  return {
+    fontFamily: "'Space Mono', monospace",
+    fontSize: "12px",
+    letterSpacing: "1px",
+    padding: "8px 16px",
+    borderRadius: "4px",
+    border: `1px solid ${disabled ? "#3a323f" : COLORS.gold}`,
+    background: "transparent",
+    color: disabled ? "#4a424e" : COLORS.gold,
+    cursor: disabled ? "not-allowed" : "pointer",
+  };
+}
+
+/* ---------- empty state ---------- */
+function EmptyState({ title, subtitle }) {
+  return (
+    <div style={{ textAlign: "center", padding: "80px 20px", color: COLORS.muted }}>
+      <div style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: "26px", color: COLORS.gold, letterSpacing: "1px" }}>
+        {title}
+      </div>
+      <div style={{ fontFamily: "'Inter', sans-serif", fontSize: "13.5px", marginTop: "6px" }}>{subtitle}</div>
+    </div>
+  );
+}
+
+/* ============================== APP ============================== */
+function App() {
+  const [tab, setTab] = useState("trending"); // trending | search | watchlist
+  const [trendingWindow, setTrendingWindow] = useState("day"); // day | week
+  const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [page, setPage] = useState(1);
+  const [movies, setMovies] = useState([]);
+  const [totalPages, setTotalPages] = useState(1);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const [watchlist, setWatchlist] = useState([]);
+  const [openMovieId, setOpenMovieId] = useState(null);
+  const debounceRef = useRef(null);
+
+  // debounce search input
+  useEffect(() => {
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    debounceRef.current = setTimeout(() => {
+      setDebouncedQuery(query.trim());
+      setPage(1);
+    }, 500);
+    return () => clearTimeout(debounceRef.current);
+  }, [query]);
+
+  useEffect(() => {
+    if (debouncedQuery) setTab("search");
+    else if (tab === "search") setTab("trending");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedQuery]);
+
+  // reset page when switching between trending window / tab
+  useEffect(() => {
+    setPage(1);
+  }, [trendingWindow, tab]);
+
+  const fetchMovies = useCallback(async () => {
+    if (tab === "watchlist") return;
+    setLoading(true);
+    setError(null);
+    try {
+      let url;
+      // Decide the endpoint from debouncedQuery directly (not from `tab`) so
+      // there's no race between the tab-switch effect and this fetch.
+      if (debouncedQuery) {
+        url = `${API_BASE}/search/movie?api_key=${API_KEY}&query=${encodeURIComponent(
+          debouncedQuery
+        )}&page=${page}&include_adult=false`;
+      } else {
+        url = `${API_BASE}/trending/movie/${trendingWindow}?api_key=${API_KEY}&page=${page}`;
+      }
+      const res = await fetch(url);
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.status_message || `TMDB request failed (${res.status})`);
+      }
+      setMovies(data.results || []);
+      setTotalPages(data.total_pages || 1);
+    } catch (e) {
+      setError(e.message || "Something went wrong fetching movies.");
+      setMovies([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [tab, debouncedQuery, trendingWindow, page]);
+
+  useEffect(() => {
+    fetchMovies();
+  }, [fetchMovies]);
+
+  const toggleWatchlist = (movie) => {
+    setWatchlist((prev) => {
+      const exists = prev.some((m) => m.id === movie.id);
+      if (exists) return prev.filter((m) => m.id !== movie.id);
+      return [...prev, movie];
+    });
+  };
+  const isInWatchlist = (id) => watchlist.some((m) => m.id === id);
+
+  const activeList = tab === "watchlist" ? watchlist : movies;
+
+  return (
+    <div style={{ minHeight: "100%", background: COLORS.void, color: COLORS.cream, fontFamily: "'Inter', sans-serif" }}>
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap');
+        @keyframes shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+        ::selection { background: ${COLORS.gold}; color: ${COLORS.void}; }
+        * { box-sizing: border-box; }
+        input:focus, button:focus-visible { outline: 2px solid ${COLORS.gold}; outline-offset: 2px; }
+        ::-webkit-scrollbar { width: 10px; }
+        ::-webkit-scrollbar-track { background: ${COLORS.void}; }
+        ::-webkit-scrollbar-thumb { background: ${COLORS.goldDim}; border-radius: 6px; }
+      `}</style>
+
+      {/* header / marquee */}
+      <header style={{ background: `linear-gradient(180deg, ${COLORS.panel2}, ${COLORS.panel})`, padding: "22px 24px 18px" }}>
+        <div style={{ maxWidth: "1180px", margin: "0 auto" }}>
+          <div style={{ display: "flex", alignItems: "baseline", gap: "10px", flexWrap: "wrap" }}>
+            <h1
+              style={{
+                fontFamily: "'Bebas Neue', sans-serif",
+                fontSize: "40px",
+                letterSpacing: "2px",
+                color: COLORS.gold,
+                textShadow: `0 0 18px rgba(232,179,76,0.35)`,
+                margin: 0,
+              }}
+            >
+              CINE<span style={{ color: COLORS.cream }}>VAULT</span>
+            </h1>
+            <span style={{ fontFamily: "'Space Mono', monospace", fontSize: "11px", color: COLORS.muted, letterSpacing: "1px" }}>
+              NOW SHOWING · POWERED BY TMDB
+            </span>
+          </div>
+
+          {/* search bar */}
+          <div style={{ marginTop: "18px", position: "relative", maxWidth: "520px" }}>
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search for a title..."
+              style={{
+                width: "100%",
+                background: COLORS.void,
+                border: `1px solid ${COLORS.goldDim}`,
+                borderRadius: "6px",
+                padding: "12px 42px 12px 14px",
+                color: COLORS.cream,
+                fontFamily: "'Inter', sans-serif",
+                fontSize: "14px",
+              }}
+            />
+            <span style={{ position: "absolute", right: "14px", top: "50%", transform: "translateY(-50%)", color: COLORS.goldDim }}>
+              ⌕
+            </span>
+          </div>
+
+          {/* tabs */}
+          <div style={{ display: "flex", gap: "8px", marginTop: "18px", flexWrap: "wrap" }}>
+            {[
+              { id: "trending", label: "TRENDING" },
+              ...(debouncedQuery ? [{ id: "search", label: `RESULTS FOR "${debouncedQuery.toUpperCase()}"` }] : []),
+              { id: "watchlist", label: `WATCHLIST (${watchlist.length})` },
+            ].map((t) => (
+              <button
+                key={t.id}
+                onClick={() => setTab(t.id)}
+                style={{
+                  fontFamily: "'Space Mono', monospace",
+                  fontSize: "11px",
+                  letterSpacing: "0.5px",
+                  padding: "8px 14px",
+                  borderRadius: "999px",
+                  border: `1px solid ${tab === t.id ? COLORS.gold : "#3a323f"}`,
+                  background: tab === t.id ? "rgba(232,179,76,0.12)" : "transparent",
+                  color: tab === t.id ? COLORS.gold : COLORS.muted,
+                  cursor: "pointer",
+                }}
+              >
+                {t.label}
+              </button>
+            ))}
+
+            {tab === "trending" && (
+              <div style={{ display: "flex", gap: "4px", marginLeft: "auto" }}>
+                {["day", "week"].map((w) => (
+                  <button
+                    key={w}
+                    onClick={() => setTrendingWindow(w)}
+                    style={{
+                      fontFamily: "'Space Mono', monospace",
+                      fontSize: "11px",
+                      padding: "8px 14px",
+                      borderRadius: "999px",
+                      border: `1px solid ${trendingWindow === w ? COLORS.crimson : "#3a323f"}`,
+                      background: trendingWindow === w ? "rgba(178,58,50,0.18)" : "transparent",
+                      color: trendingWindow === w ? "#e7897f" : COLORS.muted,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {w === "day" ? "TODAY" : "THIS WEEK"}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <FilmStrip />
+
+      {/* content */}
+      <main style={{ maxWidth: "1180px", margin: "0 auto", padding: "28px 24px 60px" }}>
+        {error && (
+          <div
+            style={{
+              background: "rgba(178,58,50,0.12)",
+              border: `1px solid ${COLORS.crimson}`,
+              color: "#e7897f",
+              padding: "14px 16px",
+              borderRadius: "6px",
+              marginBottom: "20px",
+              fontFamily: "'Space Mono', monospace",
+              fontSize: "12.5px",
+            }}
+          >
+            {error}
+          </div>
+        )}
+
+        {tab === "watchlist" && watchlist.length === 0 ? (
+          <EmptyState title="YOUR WATCHLIST IS EMPTY" subtitle="Tap the + ribbon on any poster to reel it in." />
+        ) : loading ? (
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))",
+              gap: "18px",
+            }}
+          >
+            {Array.from({ length: 12 }).map((_, i) => (
+              <SkeletonCard key={i} />
+            ))}
+          </div>
+        ) : activeList.length === 0 ? (
+          <EmptyState title="NO TITLES FOUND" subtitle="Try a different search term." />
+        ) : (
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))",
+              gap: "18px",
+            }}
+          >
+            {activeList.map((m) => (
+              <MovieCard
+                key={m.id}
+                movie={m}
+                onOpen={(movie) => setOpenMovieId(movie.id)}
+                inWatchlist={isInWatchlist(m.id)}
+                onToggleWatchlist={toggleWatchlist}
+              />
+            ))}
+          </div>
+        )}
+
+        {tab !== "watchlist" && !loading && activeList.length > 0 && (
+          <Pagination page={page} totalPages={totalPages} onChange={setPage} />
+        )}
+      </main>
+
+      <FilmStrip flip />
+      <footer style={{ textAlign: "center", padding: "18px", fontFamily: "'Space Mono', monospace", fontSize: "10.5px", color: COLORS.muted }}>
+        THIS PRODUCT USES THE TMDB API BUT IS NOT ENDORSED OR CERTIFIED BY TMDB · WATCHLIST IS SESSION-ONLY
+      </footer>
+
+      {openMovieId && (
+        <MovieModal
+          movieId={openMovieId}
+          onClose={() => setOpenMovieId(null)}
+          inWatchlist={isInWatchlist(openMovieId)}
+          onToggleWatchlist={toggleWatchlist}
+        />
+      )}
+    </div>
+  );
+}
+
+const root = ReactDOM.createRoot(document.getElementById("root"));
+root.render(<App />);
+
+</script>
+</body>
+</html>
